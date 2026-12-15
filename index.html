@@ -395,7 +395,7 @@ async function startSensors(){
       const p = await DeviceMotionEvent.requestPermission();
       if (p !== 'granted'){ TR.sensors = 'denied'; status(); return; }
     }
-  } catch(err){ TR.sensors = 'denied'; status(); return; }
+  } catch(err){ TR.sensors = 'none'; status(); return; }
   if (typeof DeviceMotionEvent === 'undefined'){ TR.sensors = 'none'; status(); return; }
   window.addEventListener('devicemotion', onMotion);
   TR.sensors = 'waiting'; status();
