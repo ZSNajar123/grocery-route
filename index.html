@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grocery route planner</title>
+<meta name="claude:search" content="A grocery shopping route planner. Type a shopping list and it orders the items into the shortest walking route through a supermarket, with a floor-plan map, numbered stops and simple step-by-step directions you can check off. A navigation mode shows one big instruction at a time with a you-are-here dot and moves to the next stop as items are checked off. Like a GPS or wayfinding app for the grocery store, with an editable store layout and a cold-items-last option.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#121212);--ink:light-dark(#151515,#f1f1f1);--mut:light-dark(#5b5b5b,#ababab);--line:light-dark(#e2e2e0,#2d2d2d);--panel:light-dark(#f4f4f1,#1c1c1c);--tag:#ffd23f;--route:#e0302b;--shelf:light-dark(#d6d6d2,#3b3b3b);--cold:light-dark(#2563c9,#82b1ff);--grow:light-dark(#3f8f3a,#79c46f);--warm:light-dark(#b07a2a,#e0b066)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(18px,3vw,36px);padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+header{background:var(--tag);color:#141414}
+header .in,main{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.05;margin:0;font-weight:800}
+header p{margin:6px 0 0;max-width:70ch}
+h2{font-size:20px;margin:0 0 10px}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
+@media(min-width:980px){main{grid-template-columns:minmax(0,340px) minmax(0,1fr)}}
+textarea,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:8px;padding:10px}
+textarea{width:100%;min-height:220px;resize:vertical}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 18px;border-radius:8px;border:1.5px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink)}
+:focus-visible{outline:3px solid var(--route);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+label.chk{display:flex;gap:8px;align-items:center;min-height:44px}
+label.chk input{width:20px;height:20px}
+.note{font-size:14px;color:var(--mut)}
+.stats{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0 0 12px}
+.stats b{display:block;font-size:30px;line-height:1.1}
+.stats span{font-size:14px;color:var(--mut)}
+.stats .save b{color:var(--route)}
+.scroll{overflow-x:auto;border:1.5px solid var(--line);border-radius:10px;background:var(--panel)}
+svg{display:block;width:100%;min-width:640px;height:auto}
+ol{list-style:none;margin:16px 0 0;padding:0}
+ol li{display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px;padding:14px 0;border-top:1.5px solid var(--line)}
+.num{width:32px;height:32px;border-radius:50%;background:var(--route);color:#fff;display:grid;place-items:center;font-weight:800;font-size:15px}
+.num.end{background:var(--ink);color:var(--bg)}
+.st h3{margin:0;font-size:18px}
+.st .how{margin:2px 0 6px;color:var(--mut)}
+.st .cold{color:var(--cold);font-weight:600;font-size:14px}
+.items{display:flex;flex-wrap:wrap;gap:6px}
+.items label{display:flex;gap:6px;align-items:center;min-height:40px;padding:4px 12px;border-radius:999px;background:var(--panel);border:1.5px solid var(--line);cursor:pointer}
+.items input{width:18px;height:18px;accent-color:var(--route)}
+.items label.done{text-decoration:line-through;color:var(--mut)}
+.unk{margin-top:14px;padding:14px;border-radius:10px;border:1.5px dashed var(--route)}
+.unk div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+details{margin-top:18px;border-top:1.5px solid var(--line);padding-top:12px}
+summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:center}
+.lay{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 90px;gap:8px;align-items:center;margin-top:8px}
+.lay input{width:100%}
+.navc{border-radius:12px;background:var(--ink);color:var(--bg);padding:18px;margin-bottom:14px}
+.navc .lead{font-size:14px;opacity:.75;margin:0}
+.navc h3{font-size:clamp(22px,4vw,30px);line-height:1.15;margin:4px 0 6px}
+.navc .how{margin:0 0 12px;font-size:17px}
+.navc .items label{background:transparent;border-color:color-mix(in srgb,var(--bg) 35%,transparent);color:var(--bg);min-height:44px;font-size:17px}
+.navc .items label.done{color:color-mix(in srgb,var(--bg) 55%,transparent)}
+.navc .next{margin:12px 0 0;font-size:14px;opacity:.75}
+.navc .row button{background:var(--bg);color:var(--ink);border-color:var(--bg)}
+.navc .row button.ghost{background:transparent;color:var(--bg)}
+.navc .bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--bg) 25%,transparent);margin-top:14px;overflow:hidden}
+.navc .bar i{display:block;height:100%;background:var(--tag)}
+#start{margin-left:auto}
+.stats{align-items:center}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>Grocery route planner</h1>
+<p>Kroger, 55 W Schrock Rd, Westerville. Type your list and get the shortest walk through the store, stop by stop.</p>
+</div></header>
+
+<main class="band">
+<section>
+<h2>Your list</h2>
+<textarea id="list" aria-label="Shopping list, one item per line"></textarea>
+<p class="note">One item per line. The starting list is a sample.</p>
+<div class="row">
+<button id="go" type="button">Plan route</button>
+<button id="copy" class="ghost" type="button">Copy steps</button>
+</div>
+<label class="chk"><input type="checkbox" id="coldLast" checked> Cold and frozen items last</label>
+
+<details id="layd">
+<summary>Store layout</summary>
+<p class="note">Aisle numbers come from kroger.com for this store (checked Dec 14, 2026). Where the departments sit along the walls is a guess at a typical Kroger: fix anything that's wrong here once and it's saved. Facing the back of the store from the entrance, "left" is your left. For front and back walls, the position is the nearest aisle number; for side walls it's % of the way from front to back.</p>
+<div class="lay"><span>Aisle 1 is on the</span><select id="a1"><option value="left">left side</option><option value="right">right side</option></select><span></span></div>
+<div id="layRows"></div>
+<div class="row"><button id="reset" class="ghost" type="button">Reset layout</button></div>
+</details>
+</section>
+
+<section>
+<div class="stats" id="stats"></div>
+<div id="nav"></div>
+<div class="scroll"><svg id="map" viewBox="-2.2 -2.4 35.4 15.2" role="img" aria-label="Store map with your route"></svg></div>
+<div id="unk"></div>
+<ol id="steps"></ol>
+</section>
+</main>
+
+<script>
+{
+const L = 10, W = 31, FT = 10;
+const AISLES = {2:'Condiments & dressing',4:'Peanut butter, jelly, bread',5:'Bread & pickles',6:'Tuna & boxed dinners',7:'Pasta & sauce',8:'Mexican foods',9:'Beer',10:'Rice & Asian foods',11:'Soup, broth & beans',12:'Canned vegetables & fruit',13:'Wine',14:'Coffee, tea & wine',15:'Baking, oil & spices',16:'Cereal, cookies & bars',17:'Chips, crackers & nuts',18:'Juice, water & candy',19:'Soda & sports drinks',20:'Pet',21:'Cleaning & laundry',22:'Paper goods & foil',23:'Shampoo & deodorant',24:'Oral care & baby',25:'Frozen meals & yogurt',26:'Frozen pizza & vegetables',27:'Ice cream',28:'Vitamins',29:'Cough & cold',30:'Pain relief'};
+const COLD_AISLES = [25,26,27];
+const DEPTS = [
+  {id:'produce',name:'Produce',kind:'grow'},
+  {id:'bakery',name:'Bakery',kind:'warm'},
+  {id:'deli',name:'Deli',kind:'warm'},
+  {id:'seafood',name:'Seafood',kind:'cold'},
+  {id:'meat',name:'Meat',kind:'cold'},
+  {id:'dairy',name:'Dairy',kind:'cold'},
+  {id:'cards',name:'Cards & gift wrap',kind:''}
+];
+const DEF = {a1:'left',entrance:{wall:'front',at:3},checkout:{wall:'front',at:16},produce:{wall:'left',at:40},bakery:{wall:'left',at:10},deli:{wall:'left',at:75},seafood:{wall:'back',at:3},meat:{wall:'back',at:10},dairy:{wall:'back',at:24},cards:{wall:'front',at:22}};
+
+const K = {
+  a2:'ketchup,mustard,mayo,mayonnaise,salad dressing,dressing,ranch,bbq sauce,barbecue sauce,hot sauce,relish',
+  a4:'peanut butter,jelly,jam,honey,nutella,bread,buns,hamburger buns,hot dog buns,bagel,english muffin',
+  a5:'pickle',
+  a6:'tuna,canned chicken,mac and cheese,macaroni and cheese,hamburger helper,boxed dinner',
+  a7:'pasta,spaghetti,penne,macaroni,lasagna,pasta sauce,marinara,alfredo,pizza sauce,tomato sauce',
+  a8:'tortilla,salsa,taco,taco shell,taco seasoning,refried beans,enchilada sauce,queso',
+  a9:'beer',
+  a10:'rice,soy sauce,ramen,teriyaki,sriracha,noodle',
+  a11:'soup,broth,stock,chicken broth,chicken soup,chicken noodle soup,beans,canned beans,black beans,chili',
+  a12:'canned vegetables,canned corn,canned green beans,canned fruit,canned tomatoes,diced tomatoes,applesauce',
+  a14:'coffee,k-cup,tea,wine',
+  a15:'flour,sugar,brown sugar,baking soda,baking powder,spice,salt,black pepper,cinnamon,oil,olive oil,vegetable oil,cooking spray,chocolate chips,vanilla,cake mix,brownie mix,frosting,pancake mix,syrup,maple syrup',
+  a16:'cereal,oatmeal,oats,granola,granola bar,cookie,pop-tart,poptart,breakfast bar,protein bar',
+  a17:'chip,potato chips,tortilla chips,crackers,cracker,popcorn,pretzel,nuts,peanuts,almonds,trail mix,batteries,battery',
+  a18:'juice,apple juice,water,bottled water,candy,chocolate',
+  a19:'soda,pop,coke,pepsi,sprite,sparkling water,sports drink,gatorade,energy drink',
+  a20:'dog food,cat food,cat litter,litter,dog treats,pet food',
+  a21:'laundry,detergent,laundry detergent,dish soap,dishwasher pods,bleach,cleaner,cleaning spray,sponge,fabric softener',
+  a22:'toilet paper,paper towels,napkins,foil,aluminum foil,plastic wrap,trash bags,garbage bags,ziploc,zip bags,sandwich bags,paper plates,plates,cups,food storage containers',
+  a23:'shampoo,conditioner,body wash,soap,hand soap,deodorant,razor,lotion',
+  a24:'toothpaste,toothbrush,mouthwash,floss,diaper,wipes,baby wipes,baby food,formula',
+  a25:'frozen meal,frozen dinner,yogurt,greek yogurt',
+  a26:'frozen pizza,pizza,frozen vegetables,frozen fries,frozen chicken,chicken nuggets,frozen',
+  a27:'ice cream,popsicle,frozen dessert',
+  a28:'vitamin,vitamins,multivitamin',
+  a29:'cough medicine,cold medicine,allergy medicine,cough drops',
+  a30:'pain reliever,ibuprofen,tylenol,advil,aspirin',
+  dairy:'milk,eggs,egg,cheese,shredded cheese,string cheese,butter,creamer,coffee creamer,cream cheese,sour cream,half and half,heavy cream,whipped cream,cream,orange juice,biscuits',
+  meat:'chicken,chicken breast,chicken thighs,beef,ground beef,ground turkey,steak,pork,pork chops,bacon,sausage,hot dog,ham',
+  seafood:'salmon,shrimp,fish,tilapia,cod,crab',
+  deli:'hummus,deli meat,lunch meat,sliced turkey,deli turkey,rotisserie chicken,deli',
+  bakery:'donut,doughnut,cake,muffin,croissant,cupcake,bakery,pie',
+  produce:'apple,banana,orange,lemon,lime,grape,strawberry,strawberries,blueberries,raspberries,berries,avocado,tomato,potato,sweet potato,onion,garlic,carrot,celery,lettuce,spinach,kale,broccoli,cauliflower,cucumber,pepper,bell pepper,jalapeno,mushroom,zucchini,squash,corn,peach,pear,plum,cherries,mango,pineapple,watermelon,melon,cantaloupe,kiwi,cilantro,parsley,basil,ginger,salad,bagged salad,green beans,asparagus,cabbage,herbs,flowers',
+  cards:'greeting card,birthday card,card,gift wrap,wrapping paper,gift bag'
+};
+const DICT = [];
+for (const loc in K) for (const kw of K[loc].split(',')) DICT.push([kw.trim(), loc]);
+DICT.sort((a,b) => b[0].length - a[0].length);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rx = kw => new RegExp('(^|[^a-z])' + kw.replace(/[.*+?^${}()|[\]\\-]/g,'\\$&') + '(s|es)?($|[^a-z])');
+const RX = DICT.map(([k,l]) => [rx(k), l]);
+
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem('gr1.'+k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem('gr1.'+k, JSON.stringify(v)); }catch(e){} }
+};
+const SAMPLE = 'milk\neggs\nbananas\nspaghetti\npasta sauce\nground beef\ncereal\npeanut butter\nbread\nfrozen pizza\npaper towels\ncoffee\nchips\nshredded cheese\napples';
+let lay = Object.assign(JSON.parse(JSON.stringify(DEF)), store.get('layout', {}));
+let custom = store.get('custom', {});
+let checked = new Set(store.get('checked', []));
+let nav = store.get('nav', false), idx = store.get('idx', 1), R = null;
+const saveNav = () => { store.set('nav', nav); store.set('idx', idx); };
+const $ = id => document.getElementById(id);
+$('list').value = store.get('list', SAMPLE);
+$('coldLast').checked = store.get('coldLast', true);
+
+const norm = s => s.toLowerCase().replace(/^[\s\-*•]+/,'').replace(/^\d+\s*(x\s*)?/,'').replace(/\s+/g,' ').trim();
+function locate(item){
+  const n = norm(item);
+  if (custom[n]) return custom[n];
+  for (const [r,l] of RX) if (r.test(n)) return l;
+  return null;
+}
+const ax = n => lay.a1 === 'left' ? n : W - n;
+function wallPos(p){
+  const at = +p.at;
+  if (p.wall === 'left') return {x:0, y:Math.max(0,Math.min(100,at))/100*L};
+  if (p.wall === 'right') return {x:W, y:Math.max(0,Math.min(100,at))/100*L};
+  return {x:ax(Math.max(1,Math.min(30,at))), y:p.wall === 'back' ? L : 0};
+}
+const wallText = w => ({left:'left wall',right:'right wall',back:'back wall',front:'front of the store'}[w]);
+function stopFor(loc){
+  if (loc[0] === 'a' && /^a\d+$/.test(loc)){ const n = +loc.slice(1); return {loc, n, title:'Aisle '+n, sub:AISLES[n]||'', x:ax(n), y:L/2, cold:COLD_AISLES.includes(n), aisle:true}; }
+  const d = DEPTS.find(d => d.id === loc), p = wallPos(lay[loc]);
+  return {loc, title:d.name, sub:wallText(lay[loc].wall), x:p.x, y:p.y, cold:d.kind === 'cold', aisle:false, wall:lay[loc].wall};
+}
+const dist = (a,b) => Math.abs(a.x-b.x) < 1e-6 ? Math.abs(a.y-b.y) : Math.abs(a.x-b.x) + Math.min(a.y+b.y, 2*L-a.y-b.y);
+
+function solve(S, E, stops, coldLast){
+  const n = stops.length;
+  if (!n) return [];
+  const nodes = stops.concat([S, E]), s = n, e = n+1;
+  const C = nodes.map((a,i) => nodes.map((b,j) => dist(a,b) + (coldLast && i < n && j < n && a.cold && !b.cold ? 1e5 : 0) + (coldLast && i === s && j < n && b.cold && stops.some(x => !x.cold) ? 0 : 0)));
+  const total = ord => { let c = C[s][ord[0]]; for (let i = 1; i < ord.length; i++) c += C[ord[i-1]][ord[i]]; return c + C[ord[ord.length-1]][e]; };
+  if (n <= 12){
+    const M = 1 << n, dp = new Float64Array(M*n).fill(Infinity), par = new Int8Array(M*n).fill(-1);
+    for (let j = 0; j < n; j++) dp[(1<<j)*n + j] = C[s][j];
+    for (let m = 1; m < M; m++) for (let j = 0; j < n; j++){
+      const v = dp[m*n+j]; if (!(m & (1<<j)) || v === Infinity) continue;
+      for (let k = 0; k < n; k++){ if (m & (1<<k)) continue; const m2 = m | (1<<k), c = v + C[j][k]; if (c < dp[m2*n+k]){ dp[m2*n+k] = c; par[m2*n+k] = j; } }
+    }
+    let best = Infinity, bj = 0, m = M-1;
+    for (let j = 0; j < n; j++){ const c = dp[m*n+j] + C[j][e]; if (c < best){ best = c; bj = j; } }
+    const ord = []; let j = bj;
+    while (j >= 0){ ord.push(j); const pj = par[m*n+j]; m ^= (1<<j); j = pj; }
+    return ord.reverse();
+  }
+  const left = new Set(stops.map((_,i) => i)), ord = []; let cur = s;
+  while (left.size){ let bk = -1, bc = Infinity; for (const k of left) if (C[cur][k] < bc){ bc = C[cur][k]; bk = k; } ord.push(bk); left.delete(bk); cur = bk; }
+  let improved = true, best = total(ord);
+  while (improved){ improved = false;
+    for (let i = 0; i < n-1; i++) for (let k = i+1; k < n; k++){
+      const t = ord.slice(0,i).concat(ord.slice(i,k+1).reverse(), ord.slice(k+1)), c = total(t);
+      if (c < best - 1e-9){ best = c; ord.splice(0, n, ...t); improved = true; }
+    }
+  }
+  return ord;
+}
+
+const opp = v => v === 'front' ? 'back' : 'front';
+function viaOf(a, b, pref){
+  if (Math.abs(a.x-b.x) < 1e-6) return null;
+  const f = a.y+b.y, k = 2*L-a.y-b.y;
+  if (Math.abs(f-k) < 1e-6) return pref || 'front';
+  return f < k ? 'front' : 'back';
+}
+function walk(seq){
+  const legs = []; let entry = null;
+  for (let i = 0; i < seq.length-1; i++){
+    const a = seq[i], b = seq[i+1];
+    const pref = a.aisle && entry ? opp(entry) : (a.wall === 'back' ? 'back' : null);
+    const v = viaOf(a, b, pref);
+    if (a.aisle){ a.exit = v || (b.y > a.y ? 'back' : 'front'); }
+    entry = v || (b.y > a.y ? 'front' : 'back');
+    if (b.aisle) b.entry = entry;
+    const yc = v === 'back' ? L : 0;
+    legs.push({a, b, v, pts: v ? [[a.x,a.y],[a.x,yc],[b.x,yc],[b.x,b.y]] : [[a.x,a.y],[b.x,b.y]]});
+  }
+  return legs;
+}
+
+function plan(){
+  const raw = $('list').value, coldLast = $('coldLast').checked;
+  store.set('list', raw); store.set('coldLast', coldLast);
+  const items = raw.split(/\n|,/).map(s => s.trim()).filter(Boolean);
+  const groups = {}, unknown = [];
+  for (const it of items){ const l = locate(it); if (l) (groups[l] = groups[l] || []).push(it); else unknown.push(it); }
+  const stops = Object.keys(groups).map(l => Object.assign(stopFor(l), {items:groups[l]}));
+  const S = Object.assign(wallPos(lay.entrance), {title:'Entrance', wall:lay.entrance.wall});
+  const E = Object.assign(wallPos(lay.checkout), {title:'Checkout', wall:lay.checkout.wall});
+  const ord = solve(S, E, stops, coldLast).map(i => stops[i]);
+  const seq = [S].concat(ord, [E]);
+  const legs = walk(seq);
+  const ft = legs.reduce((t,l) => t + dist(l.a,l.b), 0) * FT;
+  R = {seq, legs, ft, unknown, count:items.length};
+  const last = seq.length - 1;
+  if (idx > last) idx = last;
+  if (idx < 1) idx = 1;
+  render();
+}
+
+function howTo(i){
+  const s = R.seq[i], prev = R.seq[i-1], leg = R.legs[i-1];
+  const dir = Math.abs(s.x - prev.x) < 1e-6 ? '' : (s.x > prev.x ? 'right' : 'left');
+  let how = dir ? 'Head ' + dir + ' along the ' + (leg.v || 'front') + '. ' : '';
+  if (i === R.seq.length - 1) return s.wall === 'front' ? 'Head to the front of the store and check out at the registers.' : how + 'Check out.';
+  if (s.aisle) how += s.entry === s.exit ? 'Go into the aisle from the ' + s.entry + ', then come back out the ' + s.entry + '.' : 'Go in from the ' + s.entry + ' and walk through to the ' + s.exit + '.';
+  else how += 'It’s on the ' + s.sub + '.';
+  return how;
+}
+const chips = s => '<div class="items">' + s.items.map(it => { const k = norm(it), on = checked.has(k); return '<label class="' + (on ? 'done' : '') + '"><input type="checkbox" data-k="' + esc(k) + '"' + (on ? ' checked' : '') + '>' + esc(it) + '</label>'; }).join('') + '</div>';
+const allDone = s => s.items && s.items.every(it => checked.has(norm(it)));
+const stopName = s => s.aisle ? s.title + ' (' + s.sub + ')' : s.title;
+
+function navCard(){
+  const {seq} = R, last = seq.length - 1;
+  if (!nav){ $('nav').innerHTML = ''; return; }
+  const s = seq[idx], here = seq[idx-1];
+  const pct = Math.round((idx - 1) / Math.max(1, last) * 100);
+  let h = '<div class="navc" id="navc"><p class="lead">' + (idx === last ? 'Last stop' : 'Stop ' + idx + ' of ' + (last - 1)) + ' · you’re at ' + esc(idx === 1 ? 'the entrance' : stopName(here)) + '</p>' +
+    '<h3>' + esc(idx === last ? 'Checkout' : stopName(s)) + '</h3><p class="how">' + esc(howTo(idx)) + '</p>';
+  if (idx < last) h += chips(s) + '<p class="next">Next: ' + esc(idx + 1 === last ? 'checkout' : stopName(seq[idx+1])) + '</p>';
+  else h += '<p class="next">That’s everything on your list.</p>';
+  h += '<div class="bar"><i style="width:' + pct + '%"></i></div><div class="row">' +
+    (idx > 1 ? '<button type="button" class="ghost" data-nav="back">Back</button>' : '') +
+    (idx < last ? '<button type="button" data-nav="skip">' + (allDone(s) ? 'Next stop' : 'Skip') + '</button>' : '') +
+    '<button type="button" class="ghost" data-nav="end">' + (idx === last ? 'Done' : 'End') + '</button></div></div>';
+  $('nav').innerHTML = h;
+}
+
+function render(){
+  const {seq, legs, ft, unknown, count} = R;
+  const stops = seq.slice(1,-1);
+  $('stats').innerHTML = '<div><b>' + stops.length + '</b><span>stops for ' + (count - unknown.length) + ' items</span></div>' +
+    '<div><b>about ' + Math.round(ft/10)*10 + ' ft</b><span>walking, rough estimate</span></div>' +
+    (nav || !stops.length ? '' : '<button type="button" id="start">Start navigating</button>');
+  navCard();
+
+  let html = '<li><span class="num end">S</span><div class="st"><h3>Start at the entrance</h3><p class="how">' + esc(wallText(seq[0].wall)) + '</p></div></li>';
+  stops.forEach((s, i) => {
+    html += '<li><span class="num">' + (i+1) + '</span><div class="st"><h3>' + esc(s.title) + (s.aisle && s.sub ? ' · <span class="note">' + esc(s.sub) + '</span>' : '') + '</h3><p class="how">' + esc(howTo(i+1)) + (s.cold ? ' <span class="cold">Cold</span>' : '') + '</p>' + chips(s) + '</div></li>';
+  });
+  html += '<li><span class="num end">✓</span><div class="st"><h3>Check out</h3><p class="how">' + esc(wallText(seq[seq.length-1].wall)) + '</p></div></li>';
+  $('steps').innerHTML = html;
+
+  const opts = Object.keys(AISLES).map(n => '<option value="a' + n + '">Aisle ' + n + ' · ' + esc(AISLES[n]) + '</option>').join('') + DEPTS.map(d => '<option value="' + d.id + '">' + esc(d.name) + '</option>').join('');
+  $('unk').innerHTML = unknown.length ? '<div class="unk"><b>Not sure where these are.</b> Pick a spot and it’s remembered next time.' +
+    unknown.map(u => '<div><span>' + esc(u) + '</span><select data-u="' + esc(norm(u)) + '" aria-label="Location for ' + esc(u) + '"><option value="">Choose…</option>' + opts + '</select></div>').join('') + '</div>' : '';
+
+  drawMap(seq, legs);
+}
+
+function drawMap(seq, legs){
+  const sy = y => L - y, P = [];
+  P.push('<rect x="-1.6" y="-1.8" width="' + (W+3.2) + '" height="' + (L+3.6) + '" rx=".4" fill="var(--bg)" stroke="var(--line)" stroke-width=".08"/>');
+  for (let n = 0; n <= 30; n++){ const x = n + .5; P.push('<rect x="' + (x-.3) + '" y=".6" width=".6" height="' + (L-1.2) + '" rx=".12" fill="var(--shelf)"/>'); }
+  for (let n = 1; n <= 30; n++) P.push('<text x="' + ax(n) + '" y="' + (L+.55) + '" font-size=".5" text-anchor="middle" fill="var(--mut)">' + n + '</text>');
+  const band = (p, label, color, w) => {
+    const q = wallPos(p);
+    if (p.wall === 'left' || p.wall === 'right'){ const x = p.wall === 'left' ? -1.5 : W+.6; return '<rect x="' + x + '" y="' + (sy(q.y)-1.4) + '" width=".9" height="2.8" rx=".2" fill="' + color + '" opacity=".9"/><text transform="translate(' + (x+.6) + ' ' + sy(q.y) + ') rotate(-90)" font-size=".5" text-anchor="middle" fill="#fff" font-weight="600">' + esc(label) + '</text>'; }
+    const y = p.wall === 'back' ? -1.7 : L+.8;
+    return '<rect x="' + (q.x - w/2) + '" y="' + y + '" width="' + w + '" height=".9" rx=".2" fill="' + color + '" opacity=".9"/><text x="' + q.x + '" y="' + (y+.62) + '" font-size=".5" text-anchor="middle" fill="#fff" font-weight="600">' + esc(label) + '</text>';
+  };
+  const col = {grow:'var(--grow)', warm:'var(--warm)', cold:'var(--cold)', '':'var(--mut)'};
+  for (const d of DEPTS) P.push(band(lay[d.id], d.name, col[d.kind], 5));
+  P.push(band(lay.entrance, 'Entrance', '#141414', 3.4), band(lay.checkout, 'Checkout', '#141414', 4));
+  const line = (ls, attrs) => { const pts = []; ls.forEach((l, i) => l.pts.forEach((p, j) => { if (i && !j) return; pts.push(p[0] + ',' + sy(p[1])); })); return ls.length ? '<polyline points="' + pts.join(' ') + '" fill="none" stroke-linejoin="round" stroke-linecap="round" ' + attrs + '/>' : ''; };
+  if (nav){
+    P.push(line(legs.slice(0, idx-1), 'stroke="var(--mut)" stroke-width=".12" opacity=".5"'));
+    P.push(line(legs.slice(idx), 'stroke="var(--route)" stroke-width=".1" stroke-dasharray=".3 .25" opacity=".55"'));
+    P.push(line(legs.slice(idx-1, idx), 'stroke="var(--route)" stroke-width=".26"'));
+  } else P.push(line(legs, 'stroke="var(--route)" stroke-width=".16"'));
+  seq.slice(1,-1).forEach((s, i) => { const done = nav && i+1 < idx; P.push('<circle cx="' + s.x + '" cy="' + sy(s.y) + '" r="' + (nav && i+1 === idx ? .55 : .42) + '" fill="' + (done ? 'var(--mut)' : 'var(--route)') + '" stroke="var(--bg)" stroke-width=".08"/><text x="' + s.x + '" y="' + (sy(s.y)+.18) + '" font-size=".48" text-anchor="middle" fill="#fff" font-weight="800">' + (i+1) + '</text>'); });
+  if (nav){ const h = seq[idx-1]; P.push('<circle cx="' + h.x + '" cy="' + sy(h.y) + '" r=".9" fill="var(--cold)" opacity=".25"/><circle cx="' + h.x + '" cy="' + sy(h.y) + '" r=".38" fill="var(--cold)" stroke="#fff" stroke-width=".12"/><text x="' + h.x + '" y="' + (sy(h.y) - 1.05) + '" font-size=".55" text-anchor="middle" fill="var(--cold)" font-weight="800">You</text>'); }
+  $('map').innerHTML = P.join('');
+  if (nav){ const sc = $('map').parentElement, h = seq[idx-1], t = seq[idx]; sc.scrollLeft = ((h.x + t.x) / 2 + 2.2) / 35.4 * sc.scrollWidth - sc.clientWidth / 2; }
+}
+
+function layoutRows(){
+  const rows = [['entrance','Entrance'],['checkout','Checkout']].concat(DEPTS.map(d => [d.id, d.name]));
+  $('layRows').innerHTML = rows.map(([id, name]) => '<div class="lay"><span>' + esc(name) + '</span><select id="w-' + id + '" data-id="' + id + '" aria-label="' + esc(name) + ' wall">' +
+    ['left','back','right','front'].map(w => '<option value="' + w + '"' + (lay[id].wall === w ? ' selected' : '') + '>' + wallText(w) + '</option>').join('') +
+    '</select><input id="p-' + id + '" data-id="' + id + '" type="number" inputmode="numeric" aria-label="' + esc(name) + ' position" value="' + esc(lay[id].at) + '"></div>').join('');
+  $('a1').value = lay.a1;
+}
+
+$('go').addEventListener('click', plan);
+$('coldLast').addEventListener('change', plan);
+let t; $('list').addEventListener('input', () => { clearTimeout(t); t = setTimeout(plan, 500); });
+const firstOpen = () => { const last = R.seq.length - 1; let i = 1; while (i < last && allDone(R.seq[i])) i++; return i; };
+document.addEventListener('change', e => {
+  const k = e.target.dataset.k; if (k == null) return;
+  e.target.checked ? checked.add(k) : checked.delete(k);
+  store.set('checked', [...checked]);
+  if (nav && e.target.checked && allDone(R.seq[idx])){ while (idx < R.seq.length - 1 && allDone(R.seq[idx])) idx++; saveNav(); }
+  render();
+});
+function startNav(){ nav = true; idx = firstOpen(); saveNav(); render(); $('nav').scrollIntoView({block:'start'}); }
+$('stats').addEventListener('click', e => { if (e.target.id === 'start') startNav(); });
+$('nav').addEventListener('click', e => {
+  const a = e.target.dataset.nav; if (!a) return;
+  if (a === 'back') idx = Math.max(1, idx - 1);
+  else if (a === 'skip') idx = Math.min(R.seq.length - 1, idx + 1);
+  else { nav = false; if (idx === R.seq.length - 1){ checked.clear(); store.set('checked', []); } }
+  saveNav(); render();
+});
+$('unk').addEventListener('change', e => { const u = e.target.dataset.u; if (!u || !e.target.value) return; custom[u] = e.target.value; store.set('custom', custom); plan(); });
+$('layd').addEventListener('change', e => {
+  const id = e.target.dataset.id;
+  if (e.target.id === 'a1') lay.a1 = e.target.value;
+  else if (id && e.target.tagName === 'SELECT') lay[id].wall = e.target.value;
+  else if (id) lay[id].at = +e.target.value || 0;
+  store.set('layout', lay); plan();
+});
+$('reset').addEventListener('click', () => { lay = JSON.parse(JSON.stringify(DEF)); store.set('layout', {}); layoutRows(); plan(); });
+$('copy').addEventListener('click', async () => {
+  const lines = [...document.querySelectorAll('#steps li')].map(li => li.querySelector('.num').textContent + '. ' + li.querySelector('h3').textContent + ' — ' + li.querySelector('.how').textContent + ([...li.querySelectorAll('.items label')].length ? ': ' + [...li.querySelectorAll('.items label')].map(l => l.textContent).join(', ') : ''));
+  try { await navigator.clipboard.writeText(lines.join('\n')); $('copy').textContent = 'Copied'; } catch(e){ $('copy').textContent = 'Copy failed'; }
+  setTimeout(() => $('copy').textContent = 'Copy steps', 1500);
+});
+
+layoutRows();
+plan();
+}
+</script>
+</body>
+</html>
