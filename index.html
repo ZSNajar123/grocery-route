@@ -53,16 +53,16 @@ details{margin-top:18px;border-top:1.5px solid var(--line);padding-top:12px}
 summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:center}
 .lay{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 90px;gap:8px;align-items:center;margin-top:8px}
 .lay input{width:100%}
-.navc{border-radius:12px;background:var(--ink);color:var(--bg);padding:18px;margin-bottom:14px}
+.navc{border-radius:12px;background:#151515;color:#fff;padding:18px;margin-bottom:14px;color-scheme:dark}
 .navc .lead{font-size:14px;opacity:.75;margin:0}
 .navc h3{font-size:clamp(22px,4vw,30px);line-height:1.15;margin:4px 0 6px}
 .navc .how{margin:0 0 12px;font-size:17px}
-.navc .items label{background:transparent;border-color:color-mix(in srgb,var(--bg) 35%,transparent);color:var(--bg);min-height:44px;font-size:17px}
-.navc .items label.done{color:color-mix(in srgb,var(--bg) 55%,transparent)}
+.navc .items label{background:transparent;border-color:rgba(255,255,255,.35);color:#fff;min-height:44px;font-size:17px}
+.navc .items label.done{color:rgba(255,255,255,.55)}
 .navc .next{margin:12px 0 0;font-size:14px;opacity:.75}
-.navc .row button{background:var(--bg);color:var(--ink);border-color:var(--bg)}
-.navc .row button.ghost{background:transparent;color:var(--bg)}
-.navc .bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--bg) 25%,transparent);margin-top:14px;overflow:hidden}
+.navc .row button{background:#fff;color:#151515;border-color:#fff}
+.navc .row button.ghost{background:transparent;color:#fff}
+.navc .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.25);margin-top:14px;overflow:hidden}
 .navc .bar i{display:block;height:100%;background:var(--tag)}
 #start{margin-left:auto}
 .stats{align-items:center}
@@ -183,6 +183,8 @@ const store = {
   get(k, d){ try{ const v = localStorage.getItem('gr1.'+k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem('gr1.'+k, JSON.stringify(v)); }catch(e){} }
 };
+const DEMO = /[?&]demo\b/.test(location.search);
+if (DEMO){ store.get = (k, d) => k === 'list' ? 'bananas\napples\nbread\npeanut butter\nspaghetti\npasta sauce\ncereal\nchips\nfrozen pizza\nmilk\neggs' : k === 'sound' ? false : d; store.set = () => {}; }
 const SAMPLE = 'milk\neggs\nbananas\nspaghetti\npasta sauce\nground beef\ncereal\npeanut butter\nbread\nfrozen pizza\npaper towels\ncoffee\nchips\nshredded cheese\napples';
 let lay = Object.assign(JSON.parse(JSON.stringify(DEF)), store.get('layout', {}));
 let custom = store.get('custom', {});
@@ -190,7 +192,7 @@ let checked = new Set(store.get('checked', []));
 let nav = store.get('nav', false), idx = store.get('idx', 1), R = null;
 const saveNav = () => { store.set('nav', nav); store.set('idx', idx); };
 let sound = store.get('sound', true);
-const TR = {s:0, anchorS:0, stepsSince:0, steps:0, stride:store.get('stride', 2.2), thr:1.0, sensors:'off', lastStep:0, base:null, sm:null, above:false, g:null, h:0, hist:[], lastTurn:0, lastT:0, lastSample:0, spoken:new Set(), log:[], corner:null, wl:null};
+const TR = {s:0, anchorS:0, stepsSince:0, steps:0, stride:store.get('stride', 2.2), thr:1.0, sensors:'off', lastStep:0, base:null, sm:null, above:false, g:null, h:0, hist:[], lastTurn:0, lastT:0, lastSample:0, spoken:new Set(), log:[], corner:null, wl:null, used:new Set()};
 const $ = id => document.getElementById(id);
 $('list').value = store.get('list', SAMPLE);
 $('coldLast').checked = store.get('coldLast', true);
@@ -345,6 +347,8 @@ function anchorAt(calibrate){
     }
   }
   TR.s = s; TR.anchorS = s; TR.stepsSince = 0;
+  // keep a turn-around already made at this stop; forget anything past it (e.g. after Back)
+  TR.used = new Set(R.geo.corners.filter(c => c.s < s - .5 || (TR.used.has(c.id) && c.s <= s + .5)).map(c => c.id));
 }
 function log(e, x){ if (TR.log.length < 20000) TR.log.push(Object.assign({t:Math.round(performance.now()), e, s:Math.round(TR.s*10)/10, idx}, x || {})); }
 function onStep(){
@@ -353,17 +357,20 @@ function onStep(){
   log('step'); onMove();
 }
 function onTurn(delta){
-  const lo = Math.max(R.geo.stopS[idx-1] + 3, TR.s - 15), hi = R.geo.stopS[idx] + 5;
-  let best = null;
-  for (const c of R.geo.corners) if (!c.start && c.s > lo && c.s < hi && Math.abs(c.s - TR.s) < 45 && (!best || Math.abs(c.s - TR.s) < Math.abs(best.s - TR.s))) best = c;
+  // the next corner not yet turned, at or after the last known position (the start turn and turn-arounds at stops count)
+  const lo = TR.anchorS - .5, hi = R.geo.stopS[idx] + 5;
+  const best = R.geo.corners.find(c => !TR.used.has(c.id) && c.s >= lo && c.s < hi && c.s - TR.s < 45 && TR.s - c.s < 30);
   log('turn', {deg:Math.round(delta), snap:best ? Math.round(best.s) : null});
-  if (best) TR.s = Math.min(best.s + 3, R.geo.stopS[idx]);
+  if (best){
+    for (const c of R.geo.corners) if (c.s <= best.s) TR.used.add(c.id);
+    TR.s = Math.min(best.s + 3, R.geo.stopS[idx]);
+  }
   onMove();
 }
 function onMotion(e){
   const a = e.accelerationIncludingGravity;
   if (!a || a.x == null) return;
-  const now = performance.now();
+  const now = e.simT != null ? e.simT : performance.now();
   if (TR.sensors !== 'on'){ TR.sensors = 'on'; status(); }
   TR.g = TR.g ? {x:TR.g.x*.9 + a.x*.1, y:TR.g.y*.9 + a.y*.1, z:TR.g.z*.9 + a.z*.1} : {x:a.x, y:a.y, z:a.z};
   const mag = Math.hypot(a.x, a.y, a.z);
@@ -379,9 +386,10 @@ function onMotion(e){
     const gm = Math.hypot(TR.g.x, TR.g.y, TR.g.z) || 1;
     yaw = (r.alpha*TR.g.z + r.beta*TR.g.x + r.gamma*TR.g.y) / gm;
     TR.h += yaw * dt;
-    TR.hist.push([now, TR.h]);
+    if (now < TR.lastTurn + 1800) TR.hist = [[now, TR.h]]; // still finishing the last turn: don't count it twice
+    else TR.hist.push([now, TR.h]);
     while (TR.hist.length && now - TR.hist[0][0] > 2500) TR.hist.shift();
-    if (now - TR.lastTurn > 2500){
+    if (now - TR.lastTurn > 1800){
       let m = 0; for (const [, h] of TR.hist) if (Math.abs(TR.h - h) > Math.abs(m)) m = TR.h - h;
       if (Math.abs(m) > 60){ TR.lastTurn = now; TR.hist = [[now, TR.h]]; onTurn(m); }
     }
@@ -442,7 +450,70 @@ function onMove(){
     const sc = $('map').parentElement, x = ((q[0]/FT) + 2.2) / 35.4 * sc.scrollWidth;
     if (x < sc.scrollLeft + sc.clientWidth*.25 || x > sc.scrollLeft + sc.clientWidth*.75) sc.scrollLeft = x - sc.clientWidth/2;
   }
+  if (DEMO) placeTruth();
   status();
+}
+
+/* ---------- demo: a simulated shopper whose fake sensor data goes through the real tracking code ---------- */
+const D = {t:10000, ds:0, si:1, state:'idle', wait:0, phase:0, amp:2.8, stride:2.45, turn:null, turned:new Set(), seed:7};
+function rnd(){ D.seed = (D.seed * 16807) % 2147483647; return D.seed / 2147483647; }
+function gauss(){ return Math.sqrt(-2*Math.log(rnd() + 1e-9)) * Math.cos(2*Math.PI*rnd()); }
+function placeTruth(){
+  const g = $('truth'); if (!g || !R) return;
+  const q = posAt(D.ds);
+  g.setAttribute('transform', 'translate(' + (q[0]/FT) + ' ' + (L - q[1]/FT) + ')');
+}
+function demoStart(){
+  D.ds = 0; D.si = 1; D.state = 'walk'; D.turned = new Set();
+  startNav();
+  const st = R.geo.corners[0];
+  if (st && st.start) D.turn = {left:1.1, rate:(st.dir === 'left' ? 1 : -1) * 88 / 1.1};
+}
+function demoStep(H){
+  D.t += H*1000;
+  const last = R.seq.length - 1, target = R.geo.stopS[D.si];
+  let moving = false;
+  if (D.state === 'walk'){
+    const near = R.geo.corners.some(c => !c.start && Math.abs(c.s - D.ds) < 6);
+    const v = (near ? 2.3 : 3.3 + .4*Math.sin(D.t/7000)) * (D.turn ? .7 : 1);
+    D.ds = Math.min(target, D.ds + v*H); moving = true;
+    for (const c of R.geo.corners) if (!c.start && !D.turned.has(c.id) && D.ds >= c.s){
+      D.turned.add(c.id);
+      const ang = c.dir === 'around' ? 175 + 10*rnd() : 78 + 24*rnd();
+      D.turn = {left:1.1, rate:(c.dir === 'right' ? -1 : 1) * ang / 1.1};
+    }
+    if (D.ds >= target - .01){ D.state = 'grab'; D.wait = D.si === last ? 1.5 : 3 + 2*rnd(); }
+    const f = v / D.stride;
+    const before = D.phase;
+    D.phase += f*H*2*Math.PI;
+    if (Math.floor(before / (2*Math.PI)) !== Math.floor(D.phase / (2*Math.PI))) D.amp = rnd() < .06 ? .6 : 2.4 + rnd();
+  } else if (D.state === 'grab'){
+    D.wait -= H;
+    if (D.wait <= 0){
+      if (D.si === last){ D.state = 'done'; }
+      else {
+        for (const it of R.seq[D.si].items){ const box = document.querySelector('#navc input[data-k="' + CSS.escape(norm(it)) + '"]'); if (box && !box.checked) box.click(); }
+        D.si++; D.state = 'walk';
+      }
+    }
+  }
+  const pulse = moving ? D.amp * Math.max(0, Math.sin(D.phase))**3 : 0;
+  let yaw = 4*gauss() + (moving ? 12*Math.sin(D.phase/2) : 0);
+  if (D.turn){ yaw += D.turn.rate; D.turn.left -= H; if (D.turn.left <= 0) D.turn = null; }
+  onMotion({simT:D.t, accelerationIncludingGravity:{x:.25*gauss(), y:.25*gauss(), z:9.81 + pulse + .22*gauss()}, rotationRate:{alpha:yaw, beta:3*gauss(), gamma:3*gauss()}});
+}
+function demoAdvance(sec){ if (D.state === 'idle') demoStart(); for (let k = 0; k < Math.round(sec/.02); k++){ if (D.state === 'done') break; demoStep(.02); } placeTruth(); return {state:D.state, ds:Math.round(D.ds), est:Math.round(TR.s), stop:D.si, steps:TR.steps, stride:TR.stride}; }
+if (DEMO){
+  const b = document.createElement('div');
+  b.style.cssText = 'position:fixed;left:10px;right:10px;bottom:10px;z-index:9;background:rgba(20,20,20,.88);color:#fff;font:600 13px/1.35 Archivo,system-ui,sans-serif;padding:8px 12px;border-radius:10px;text-align:center';
+  b.innerHTML = 'Simulated shopping trip · 4× speed<br><span style="font-weight:400">Black ring = where the shopper really is · blue dot = where the app thinks they are</span>';
+  document.body.appendChild(b);
+  window.__demo = {advance:demoAdvance, D};
+  if (!/[?&]manual\b/.test(location.search)){
+    let prev = 0;
+    const loop = ts => { if (prev) demoAdvance(Math.min(.25, (ts - prev)/1000) * 4); prev = ts; if (D.state !== 'done') requestAnimationFrame(loop); };
+    setTimeout(() => requestAnimationFrame(loop), 800);
+  }
 }
 function status(){
   const el = $('trk'); if (!el) return;
@@ -471,8 +542,9 @@ function saveLog(){
 
 function howTo(i){
   const s = R.seq[i], prev = R.seq[i-1], leg = R.legs[i-1];
-  const dir = Math.abs(s.x - prev.x) < 1e-6 ? '' : (s.x > prev.x ? 'right' : 'left');
-  let how = dir ? 'Head ' + dir + ' along the ' + (leg.v || 'front') + '. ' : '';
+  const moves = Math.abs(s.x - prev.x) > 1e-6;
+  const toward = i === R.seq.length - 1 ? 'the checkout' : s.aisle ? 'Aisle ' + s.n : s.title;
+  let how = moves ? 'Head along the ' + (leg.v || 'front') + ' toward ' + toward + '. ' : '';
   if (i === R.seq.length - 1) return s.wall === 'front' ? 'Head to the front of the store and check out at the registers.' : how + 'Check out.';
   if (s.aisle) how += s.entry === s.exit ? 'Go into the aisle from the ' + s.entry + ', then come back out the ' + s.entry + '.' : 'Go in from the ' + s.entry + ' and walk through to the ' + s.exit + '.';
   else how += 'It’s on the ' + s.sub + '.';
@@ -544,6 +616,7 @@ function drawMap(seq, legs){
     P.push(line(legs.slice(idx-1, idx), 'stroke="var(--route)" stroke-width=".26"'));
   } else P.push(line(legs, 'stroke="var(--route)" stroke-width=".16"'));
   seq.slice(1,-1).forEach((s, i) => { const done = nav && i+1 < idx; P.push('<circle cx="' + s.x + '" cy="' + sy(s.y) + '" r="' + (nav && i+1 === idx ? .55 : .42) + '" fill="' + (done ? 'var(--mut)' : 'var(--route)') + '" stroke="var(--bg)" stroke-width=".08"/><text x="' + s.x + '" y="' + (sy(s.y)+.18) + '" font-size=".48" text-anchor="middle" fill="#fff" font-weight="800">' + (i+1) + '</text>'); });
+  if (nav && DEMO) P.push('<g id="truth"><circle r=".55" fill="none" stroke="var(--ink)" stroke-width=".14"/></g>');
   if (nav) P.push('<g id="you"><circle r=".9" fill="var(--cold)" opacity=".25"/><circle r=".38" fill="var(--cold)" stroke="#fff" stroke-width=".12"/><text y="-1.05" font-size=".55" text-anchor="middle" fill="var(--cold)" font-weight="800">You</text></g>');
   $('map').innerHTML = P.join('');
   onMove();
@@ -574,7 +647,7 @@ document.addEventListener('change', e => {
 });
 function startNav(){
   startSensors();
-  nav = true; idx = firstOpen(); saveNav(); anchorAt(false); TR.spoken.clear();
+  nav = true; idx = firstOpen(); saveNav(); TR.used = new Set(); anchorAt(false); TR.spoken.clear();
   wake(); log('start');
   render(); window.scrollTo(0, 0); announce();
 }
