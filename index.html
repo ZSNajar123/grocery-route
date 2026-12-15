@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Grocery route planner</title>
-<meta name="claude:search" content="A grocery shopping route planner. Type a shopping list and it orders the items into the shortest walking route through a supermarket, with a floor-plan map, numbered stops and simple step-by-step directions you can check off. A navigation mode shows one big instruction at a time with a you-are-here dot and moves to the next stop as items are checked off. Like a GPS or wayfinding app for the grocery store, with an editable store layout and a cold-items-last option.">
+<meta name="claude:search" content="A grocery shopping route planner. Type a shopping list and it orders the items into the shortest walking route through a supermarket, with a floor-plan map, numbered stops and simple step-by-step directions you can check off. A navigation mode works like an indoor GPS: it follows your steps and turns with the phone's motion sensors, moves a you-are-here dot along the route, speaks turn prompts such as "In 20 ft, turn right into Aisle 14", and moves to the next stop as items are checked off. Like a GPS or wayfinding app for the grocery store, with an editable store layout and a cold-items-last option.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -66,6 +66,23 @@ summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:
 .navc .bar i{display:block;height:100%;background:var(--tag)}
 #start{margin-left:auto}
 .stats{align-items:center}
+.navc .prompt{font-size:clamp(24px,6.5vw,32px);font-weight:800;line-height:1.12;margin:2px 0 8px;color:var(--tag)}
+.navc .trk{font-size:13px;opacity:.7;margin:10px 0 0}
+body.navon header,body.navon #listSec,body.navon .stats{display:none}
+body.navon main{padding-top:0}
+body.navon #nav{position:sticky;top:0;z-index:5;margin-inline:calc(-1 * max(4vw,16px));padding-top:max(8px,env(safe-area-inset-top,0px))}
+body.navon .navc{border-radius:0 0 14px 14px;margin-bottom:12px}
+@media(max-width:700px){
+  .band{padding-block:16px}
+  header p{font-size:15px}
+  .navc{padding:14px 16px}
+  .navc h3{font-size:20px}
+  .navc .how{font-size:15px;margin-bottom:8px}
+  .navc .next{margin-top:8px}
+  .navc .row{margin-top:8px}
+  .navc .row button{padding:0 14px}
+  ol li{padding:12px 0}
+}
 </style>
 </head>
 <body>
@@ -75,7 +92,7 @@ summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:
 </div></header>
 
 <main class="band">
-<section>
+<section id="listSec">
 <h2>Your list</h2>
 <textarea id="list" aria-label="Shopping list, one item per line"></textarea>
 <p class="note">One item per line. The starting list is a sample.</p>
@@ -172,6 +189,8 @@ let custom = store.get('custom', {});
 let checked = new Set(store.get('checked', []));
 let nav = store.get('nav', false), idx = store.get('idx', 1), R = null;
 const saveNav = () => { store.set('nav', nav); store.set('idx', idx); };
+let sound = store.get('sound', true);
+const TR = {s:0, anchorS:0, stepsSince:0, steps:0, stride:store.get('stride', 2.2), thr:1.0, sensors:'off', lastStep:0, base:null, sm:null, above:false, g:null, h:0, hist:[], lastTurn:0, lastT:0, lastSample:0, spoken:new Set(), log:[], corner:null, wl:null};
 const $ = id => document.getElementById(id);
 $('list').value = store.get('list', SAMPLE);
 $('coldLast').checked = store.get('coldLast', true);
@@ -264,11 +283,190 @@ function plan(){
   const seq = [S].concat(ord, [E]);
   const legs = walk(seq);
   const ft = legs.reduce((t,l) => t + dist(l.a,l.b), 0) * FT;
-  R = {seq, legs, ft, unknown, count:items.length};
+  R = {seq, legs, ft, unknown, count:items.length, geo:geometry(legs)};
   const last = seq.length - 1;
   if (idx > last) idx = last;
   if (idx < 1) idx = 1;
+  if (!(TR.s >= R.geo.stopS[idx-1] - 1 && TR.s <= R.geo.stopS[idx] + 1)) anchorAt(false);
   render();
+}
+
+/* ---------- route geometry, in feet ---------- */
+function describe(p, q){
+  if (Math.abs(p[0]-q[0]) < .01){
+    const x = p[0]/FT;
+    if (x < .01) return 'along the left wall';
+    if (x > W - .01) return 'along the right wall';
+    return 'into Aisle ' + Math.round(lay.a1 === 'left' ? x : W - x);
+  }
+  return p[1] < .01 ? 'along the front' : p[1] > L*FT - .01 ? 'along the back' : 'ahead';
+}
+function geometry(legs){
+  const raw = [];
+  legs.forEach((l, i) => l.pts.forEach((p, j) => { if (i && !j) return; raw.push([p[0]*FT, p[1]*FT]); }));
+  const pts = [raw[0]];
+  for (const p of raw.slice(1)){ const q = pts[pts.length-1]; if (Math.hypot(p[0]-q[0], p[1]-q[1]) > .01) pts.push(p); }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i-1] + Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]));
+  const stopS = [0];
+  legs.forEach(l => stopS.push(stopS[stopS.length-1] + dist(l.a, l.b)*FT));
+  const corners = [];
+  if (pts.length > 1){
+    const d = [pts[1][0]-pts[0][0], pts[1][1]-pts[0][1]], back = pts[0][1] < .01 ? 1 : -1;
+    const cr = 0*d[1] - back*d[0];
+    if (Math.abs(d[0]) > .01) corners.push({id:0, s:0, start:true, dir: cr > 0 ? 'left' : 'right', into: describe(pts[0], pts[1])});
+  }
+  for (let i = 1; i < pts.length-1; i++){
+    const d1 = [pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]], d2 = [pts[i+1][0]-pts[i][0], pts[i+1][1]-pts[i][1]];
+    const cr = d1[0]*d2[1] - d1[1]*d2[0], dot = d1[0]*d2[0] + d1[1]*d2[1];
+    if (Math.abs(cr) < 1e-6 && dot > 0) continue;
+    const around = Math.abs(cr) < 1e-6;
+    corners.push({id:i, s:cum[i], dir: around ? 'around' : (cr > 0 ? 'left' : 'right'), into: around ? 'and head back' : describe(pts[i], pts[i+1])});
+  }
+  return {pts, cum, stopS, corners, total:cum[cum.length-1]};
+}
+function posAt(s){
+  const {pts, cum} = R.geo;
+  if (s <= 0) return pts[0];
+  for (let i = 1; i < pts.length; i++) if (cum[i] >= s){ const f = (s - cum[i-1]) / ((cum[i] - cum[i-1]) || 1); return [pts[i-1][0] + f*(pts[i][0]-pts[i-1][0]), pts[i-1][1] + f*(pts[i][1]-pts[i-1][1])]; }
+  return pts[pts.length-1];
+}
+
+/* ---------- live tracking: steps + turns, following the planned route ---------- */
+function anchorAt(calibrate){
+  const s = R.geo.stopS[idx-1];
+  if (calibrate && TR.stepsSince >= 8){
+    const measured = s - TR.anchorS;
+    if (measured > 20){
+      const est = Math.max(1.4, Math.min(3.2, measured / TR.stepsSince));
+      TR.stride = Math.round((TR.stride*.6 + est*.4) * 100) / 100;
+      store.set('stride', TR.stride);
+      log('cal', {measured:Math.round(measured), steps:TR.stepsSince, stride:TR.stride});
+    }
+  }
+  TR.s = s; TR.anchorS = s; TR.stepsSince = 0;
+}
+function log(e, x){ if (TR.log.length < 20000) TR.log.push(Object.assign({t:Math.round(performance.now()), e, s:Math.round(TR.s*10)/10, idx}, x || {})); }
+function onStep(){
+  TR.steps++; TR.stepsSince++;
+  TR.s = Math.min(TR.s + TR.stride, R.geo.stopS[idx]);
+  log('step'); onMove();
+}
+function onTurn(delta){
+  const lo = Math.max(R.geo.stopS[idx-1] + 3, TR.s - 15), hi = R.geo.stopS[idx] + 5;
+  let best = null;
+  for (const c of R.geo.corners) if (!c.start && c.s > lo && c.s < hi && Math.abs(c.s - TR.s) < 45 && (!best || Math.abs(c.s - TR.s) < Math.abs(best.s - TR.s))) best = c;
+  log('turn', {deg:Math.round(delta), snap:best ? Math.round(best.s) : null});
+  if (best) TR.s = Math.min(best.s + 3, R.geo.stopS[idx]);
+  onMove();
+}
+function onMotion(e){
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null) return;
+  const now = performance.now();
+  if (TR.sensors !== 'on'){ TR.sensors = 'on'; status(); }
+  TR.g = TR.g ? {x:TR.g.x*.9 + a.x*.1, y:TR.g.y*.9 + a.y*.1, z:TR.g.z*.9 + a.z*.1} : {x:a.x, y:a.y, z:a.z};
+  const mag = Math.hypot(a.x, a.y, a.z);
+  TR.sm = TR.sm == null ? mag : TR.sm*.75 + mag*.25;
+  TR.base = TR.base == null ? mag : TR.base*.98 + TR.sm*.02;
+  const amp = TR.sm - TR.base;
+  if (!TR.above && amp > TR.thr && now - TR.lastStep > 280){ TR.above = true; TR.lastStep = now; onStep(); }
+  else if (TR.above && amp < .2) TR.above = false;
+  const r = e.rotationRate, dt = TR.lastT ? Math.min(.1, (now - TR.lastT)/1000) : 0;
+  TR.lastT = now;
+  let yaw = 0;
+  if (r && r.alpha != null){
+    const gm = Math.hypot(TR.g.x, TR.g.y, TR.g.z) || 1;
+    yaw = (r.alpha*TR.g.z + r.beta*TR.g.x + r.gamma*TR.g.y) / gm;
+    TR.h += yaw * dt;
+    TR.hist.push([now, TR.h]);
+    while (TR.hist.length && now - TR.hist[0][0] > 2500) TR.hist.shift();
+    if (now - TR.lastTurn > 2500){
+      let m = 0; for (const [, h] of TR.hist) if (Math.abs(TR.h - h) > Math.abs(m)) m = TR.h - h;
+      if (Math.abs(m) > 60){ TR.lastTurn = now; TR.hist = [[now, TR.h]]; onTurn(m); }
+    }
+  }
+  if (now - TR.lastSample > 100){ TR.lastSample = now; log('m', {a:Math.round(amp*100)/100, y:Math.round(yaw)}); }
+}
+async function startSensors(){
+  if (TR.sensors === 'on' || TR.sensors === 'waiting') return;
+  try {
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function'){
+      const p = await DeviceMotionEvent.requestPermission();
+      if (p !== 'granted'){ TR.sensors = 'denied'; status(); return; }
+    }
+  } catch(err){ TR.sensors = 'denied'; status(); return; }
+  if (typeof DeviceMotionEvent === 'undefined'){ TR.sensors = 'none'; status(); return; }
+  window.addEventListener('devicemotion', onMotion);
+  TR.sensors = 'waiting'; status();
+  setTimeout(() => { if (TR.sensors === 'waiting'){ TR.sensors = 'none'; status(); } }, 3000);
+}
+function stopSensors(){ window.removeEventListener('devicemotion', onMotion); TR.sensors = 'off'; try { TR.wl && TR.wl.release(); } catch(e){} TR.wl = null; }
+async function wake(){ try { if (navigator.wakeLock) TR.wl = await navigator.wakeLock.request('screen'); } catch(e){} }
+document.addEventListener('visibilitychange', () => { if (nav && document.visibilityState === 'visible') wake(); });
+
+/* ---------- prompts and speech ---------- */
+const feet = d => Math.max(5, Math.round(d/5)*5) + ' ft';
+function promptText(){
+  if (!R || !nav) return '';
+  const last = R.seq.length - 1, target = R.geo.stopS[idx], d = target - TR.s, s = R.seq[idx];
+  const st = R.geo.corners[0];
+  if (st && st.start && idx === 1 && TR.s < 6){ TR.corner = null; return 'Turn ' + st.dir + ' ' + st.into; }
+  const c = R.geo.corners.find(c => !c.start && c.s < target - 2 && (c.s > TR.s + 2 || (Math.abs(c.s - TR.anchorS) < .5 && TR.s - TR.anchorS < 6)));
+  if (!c){
+    if (d < 12) return idx === last ? 'You’re at the checkout' : 'You’re here: grab ' + s.items.filter(it => !checked.has(norm(it))).join(', ');
+    return (idx === last ? 'Checkout' : s.title) + ' is ' + feet(d) + ' ahead';
+  }
+  const dc = Math.max(0, c.s - TR.s), act = c.dir === 'around' ? 'turn around' : 'turn ' + c.dir;
+  TR.corner = c;
+  return dc < 12 ? act[0].toUpperCase() + act.slice(1) + ' ' + c.into + ' now' : 'In ' + feet(dc) + ', ' + act + ' ' + c.into;
+}
+function speak(text, key){
+  if (!sound || !('speechSynthesis' in window)) return;
+  if (key){ if (TR.spoken.has(key)) return; TR.spoken.add(key); }
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; speechSynthesis.speak(u); } catch(e){}
+}
+function onMove(){
+  if (!nav || !R) return;
+  const p = $('prompt'), text = promptText();
+  if (p) p.textContent = text;
+  const c = TR.corner, target = R.geo.stopS[idx];
+  if (TR.sensors === 'on'){
+    if (c && c.s >= TR.s - 6){ const dc = Math.max(0, c.s - TR.s); if (dc < 12) speak(text, 'n' + c.id); else if (dc < 40) speak(text, 'f' + c.id); }
+    if (target - TR.s < 12) speak(text, 'a' + idx);
+  }
+  const you = $('you');
+  if (you){
+    const q = posAt(TR.s);
+    you.setAttribute('transform', 'translate(' + (q[0]/FT) + ' ' + (L - q[1]/FT) + ')');
+    const sc = $('map').parentElement, x = ((q[0]/FT) + 2.2) / 35.4 * sc.scrollWidth;
+    if (x < sc.scrollLeft + sc.clientWidth*.25 || x > sc.scrollLeft + sc.clientWidth*.75) sc.scrollLeft = x - sc.clientWidth/2;
+  }
+  status();
+}
+function status(){
+  const el = $('trk'); if (!el) return;
+  const m = {
+    on:'Tracking your steps · ' + TR.steps + ' steps · stride ' + TR.stride.toFixed(1) + ' ft',
+    waiting:'Starting motion tracking…',
+    denied:'Motion access was declined, so the dot moves only when you check items off.',
+    none:'No motion sensors here, so the dot moves only when you check items off.',
+    off:'Step tracking is off.'
+  };
+  el.textContent = m[TR.sensors] || '';
+  if (TR.sensors !== 'off'){ const b = document.querySelector('[data-nav=track]'); if (b) b.remove(); }
+}
+function announce(){
+  const last = R.seq.length - 1;
+  speak(idx === last ? 'All done. ' + howTo(idx) : 'Next: ' + stopName(R.seq[idx]).replace(/[()]/g, ', ') + '. ' + howTo(idx));
+}
+function saveLog(){
+  const blob = new Blob([JSON.stringify({version:1, when:new Date().toString(), stride:TR.stride, threshold:TR.thr, layout:lay, route:R.seq.map(s => s.title), stopS:R.geo.stopS, log:TR.log})], {type:'application/json'});
+  const a = document.createElement('a'), d = new Date();
+  a.href = URL.createObjectURL(blob);
+  a.download = 'grocery-trip-' + d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0') + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 function howTo(i){
@@ -286,17 +484,20 @@ const stopName = s => s.aisle ? s.title + ' (' + s.sub + ')' : s.title;
 
 function navCard(){
   const {seq} = R, last = seq.length - 1;
+  document.body.classList.toggle('navon', nav);
   if (!nav){ $('nav').innerHTML = ''; return; }
-  const s = seq[idx], here = seq[idx-1];
+  const s = seq[idx];
   const pct = Math.round((idx - 1) / Math.max(1, last) * 100);
-  let h = '<div class="navc" id="navc"><p class="lead">' + (idx === last ? 'Last stop' : 'Stop ' + idx + ' of ' + (last - 1)) + ' · you’re at ' + esc(idx === 1 ? 'the entrance' : stopName(here)) + '</p>' +
-    '<h3>' + esc(idx === last ? 'Checkout' : stopName(s)) + '</h3><p class="how">' + esc(howTo(idx)) + '</p>';
+  let h = '<div class="navc" id="navc"><p class="lead">' + (idx === last ? 'Last stop' : 'Stop ' + idx + ' of ' + (last - 1)) + ' · ' + esc(idx === last ? 'Checkout' : stopName(s)) + '</p>' +
+    '<p class="prompt" id="prompt" aria-live="polite"></p><p class="how">' + esc(howTo(idx)) + '</p>';
   if (idx < last) h += chips(s) + '<p class="next">Next: ' + esc(idx + 1 === last ? 'checkout' : stopName(seq[idx+1])) + '</p>';
   else h += '<p class="next">That’s everything on your list.</p>';
   h += '<div class="bar"><i style="width:' + pct + '%"></i></div><div class="row">' +
     (idx > 1 ? '<button type="button" class="ghost" data-nav="back">Back</button>' : '') +
     (idx < last ? '<button type="button" data-nav="skip">' + (allDone(s) ? 'Next stop' : 'Skip') + '</button>' : '') +
-    '<button type="button" class="ghost" data-nav="end">' + (idx === last ? 'Done' : 'End') + '</button></div></div>';
+    '<button type="button" class="ghost" data-nav="end">' + (idx === last ? 'Done' : 'End') + '</button>' +
+    '<button type="button" class="ghost" data-nav="sound" aria-pressed="' + sound + '">' + (sound ? 'Voice on' : 'Voice off') + '</button></div>' +
+    '<p class="trk"><span id="trk"></span>' + (TR.sensors === 'off' ? ' <button type="button" class="ghost" data-nav="track" style="min-height:36px;padding:0 12px;font-size:14px">Track my steps</button>' : '') + (TR.log.length ? ' <button type="button" class="ghost" data-nav="log" style="min-height:32px;padding:0 10px;font-size:13px">Save trip log</button>' : '') + '</p></div>';
   $('nav').innerHTML = h;
 }
 
@@ -343,9 +544,9 @@ function drawMap(seq, legs){
     P.push(line(legs.slice(idx-1, idx), 'stroke="var(--route)" stroke-width=".26"'));
   } else P.push(line(legs, 'stroke="var(--route)" stroke-width=".16"'));
   seq.slice(1,-1).forEach((s, i) => { const done = nav && i+1 < idx; P.push('<circle cx="' + s.x + '" cy="' + sy(s.y) + '" r="' + (nav && i+1 === idx ? .55 : .42) + '" fill="' + (done ? 'var(--mut)' : 'var(--route)') + '" stroke="var(--bg)" stroke-width=".08"/><text x="' + s.x + '" y="' + (sy(s.y)+.18) + '" font-size=".48" text-anchor="middle" fill="#fff" font-weight="800">' + (i+1) + '</text>'); });
-  if (nav){ const h = seq[idx-1]; P.push('<circle cx="' + h.x + '" cy="' + sy(h.y) + '" r=".9" fill="var(--cold)" opacity=".25"/><circle cx="' + h.x + '" cy="' + sy(h.y) + '" r=".38" fill="var(--cold)" stroke="#fff" stroke-width=".12"/><text x="' + h.x + '" y="' + (sy(h.y) - 1.05) + '" font-size=".55" text-anchor="middle" fill="var(--cold)" font-weight="800">You</text>'); }
+  if (nav) P.push('<g id="you"><circle r=".9" fill="var(--cold)" opacity=".25"/><circle r=".38" fill="var(--cold)" stroke="#fff" stroke-width=".12"/><text y="-1.05" font-size=".55" text-anchor="middle" fill="var(--cold)" font-weight="800">You</text></g>');
   $('map').innerHTML = P.join('');
-  if (nav){ const sc = $('map').parentElement, h = seq[idx-1], t = seq[idx]; sc.scrollLeft = ((h.x + t.x) / 2 + 2.2) / 35.4 * sc.scrollWidth - sc.clientWidth / 2; }
+  onMove();
 }
 
 function layoutRows(){
@@ -364,18 +565,32 @@ document.addEventListener('change', e => {
   const k = e.target.dataset.k; if (k == null) return;
   e.target.checked ? checked.add(k) : checked.delete(k);
   store.set('checked', [...checked]);
-  if (nav && e.target.checked && allDone(R.seq[idx])){ while (idx < R.seq.length - 1 && allDone(R.seq[idx])) idx++; saveNav(); }
+  log('check', {k, on:e.target.checked});
+  if (nav && e.target.checked && allDone(R.seq[idx])){
+    while (idx < R.seq.length - 1 && allDone(R.seq[idx])) idx++;
+    saveNav(); anchorAt(true); render(); announce(); return;
+  }
   render();
 });
-function startNav(){ nav = true; idx = firstOpen(); saveNav(); render(); $('nav').scrollIntoView({block:'start'}); }
+function startNav(){
+  startSensors();
+  nav = true; idx = firstOpen(); saveNav(); anchorAt(false); TR.spoken.clear();
+  wake(); log('start');
+  render(); window.scrollTo(0, 0); announce();
+}
 $('stats').addEventListener('click', e => { if (e.target.id === 'start') startNav(); });
 $('nav').addEventListener('click', e => {
   const a = e.target.dataset.nav; if (!a) return;
-  if (a === 'back') idx = Math.max(1, idx - 1);
-  else if (a === 'skip') idx = Math.min(R.seq.length - 1, idx + 1);
-  else { nav = false; if (idx === R.seq.length - 1){ checked.clear(); store.set('checked', []); } }
+  if (a === 'sound'){ sound = !sound; store.set('sound', sound); if (!sound) try { speechSynthesis.cancel(); } catch(x){} render(); return; }
+  if (a === 'log'){ saveLog(); return; }
+  if (a === 'track'){ startSensors(); wake(); render(); return; }
+  if (a === 'back'){ idx = Math.max(1, idx - 1); anchorAt(false); log('back'); }
+  else if (a === 'skip'){ idx = Math.min(R.seq.length - 1, idx + 1); anchorAt(false); log('skip'); }
+  else { log('end'); nav = false; stopSensors(); if (idx === R.seq.length - 1){ checked.clear(); store.set('checked', []); } }
   saveNav(); render();
+  if (nav) announce();
 });
+window.__gr = {step:onStep, turn:d => onTurn(d || 90), TR};
 $('unk').addEventListener('change', e => { const u = e.target.dataset.u; if (!u || !e.target.value) return; custom[u] = e.target.value; store.set('custom', custom); plan(); });
 $('layd').addEventListener('change', e => {
   const id = e.target.dataset.id;
